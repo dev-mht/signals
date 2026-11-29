@@ -1,0 +1,44 @@
+name: Actualités
+
+# Toutes les 10 minutes : lit les flux RSS et met à jour data/news.json (page news.html).
+# Le bouton « Run workflow » de l'onglet Actions permet de le lancer à la main.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+# Le fichier est écrit dans le dépôt : il faut le droit d'écriture
+# (Settings > Actions > General > Workflow permissions : « Read and write permissions »).
+permissions:
+  contents: write
+
+concurrency:
+  group: news
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Lire les flux
+        run: node scripts/fetch-news.mjs --out data/news.json
+
+      - name: Publier si le fichier a changé
+        run: |
+          git config user.name "news-bot"
+          git config user.email "news-bot@users.noreply.github.com"
+          git add data/news.json
+          if git diff --cached --quiet; then
+            echo "Rien de nouveau."
+            exit 0
+          fi
+          git commit -m "Actualités : mise à jour automatique"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

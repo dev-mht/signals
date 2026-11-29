@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CED News</title>
+<meta name="robots" content="noindex">
+<style>
+  :root {
+    --bg: #171b29;
+    --panel: #1d2234;
+    --panel-2: #232a3f;
+    --line: #2c3450;
+    --text: #e6e9f2;
+    --muted: #8b93ad;
+    --faint: #5c6582;
+    --bull: #00e676;
+    --bear: #ff1744;
+    --warn: #ffab40;
+    --link: #82b1ff;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 8px 10px 14px; }
+  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .brand { font-weight: 700; letter-spacing: 0.08em; font-size: 12px; color: var(--muted); }
+  .brand b { color: var(--text); }
+  .actions { display: flex; gap: 6px; }
+  button { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 4px; font: 600 11px var(--mono); padding: 3px 8px; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.on { border-color: var(--bull); }
+  button.warn { border-color: var(--warn); color: var(--warn); }
+
+  .prices { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .chip { display: flex; align-items: baseline; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+  .chip b { color: var(--muted); font-size: 11px; letter-spacing: 0.04em; }
+  .chip .up { color: var(--bull); }
+  .chip .down { color: var(--bear); }
+  .chip.watch { border-color: var(--warn); }
+  .chip.alert { border-color: var(--bear); background: rgba(255, 23, 68, 0.14); }
+  .chip .peg { font-family: var(--mono); font-size: 11px; }
+  .chip.watch .peg { color: var(--warn); }
+  .chip.alert .peg { color: var(--bear); font-weight: 700; }
+
+  .status { font-size: 11px; color: var(--faint); margin-bottom: 6px; }
+  .status.err { color: var(--bear); }
+  .status.stale { color: var(--warn); }
+
+  .list { list-style: none; margin: 0; padding: 0; }
+  .item { display: grid; grid-template-columns: 54px 1fr; gap: 8px; padding: 6px 6px 6px 8px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; }
+  .item.urgent { border-left-color: var(--bear); background: rgba(255, 23, 68, 0.06); }
+  .item.fresh .time::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--bull); margin-right: 4px; }
+  .time { color: var(--muted); font-size: 11px; white-space: nowrap; padding-top: 1px; }
+  .title { color: var(--text); text-decoration: none; font-weight: 600; }
+  .title:hover { color: var(--link); text-decoration: underline; }
+  .meta { display: flex; gap: 6px; align-items: center; margin-top: 2px; font-size: 11px; color: var(--muted); }
+  .tag { color: #fff; background: var(--bear); border-radius: 3px; padding: 0 5px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; }
+  .empty { color: var(--muted); padding: 14px 4px; }
+
+  /* ?view=prix : seulement le bandeau de prix ; ?view=titres : seulement les titres */
+  body[data-view="prix"] .b-news { display: none; }
+  body[data-view="titres"] .b-prices { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>CED</b> NEWS · <span id="viewLabel"></span></div>
+  <div class="actions">
+    <button id="btnSound" type="button"></button>
+    <button id="btnUrgent" type="button">Urgent seul.</button>
+    <button id="btnRefresh" type="button" title="Relire maintenant">↻</button>
+  </div>
+</header>
+
+<section id="prices" class="prices b-prices"></section>
+<div id="status" class="status b-news"></div>
+<ul id="list" class="list b-news"></ul>
+
+<script>
+'use strict'
+const params = new URLSearchParams(location.search)
+
+// ?zoom=1.3 agrandit tout ; ?view=prix|titres n'affiche qu'un bloc ; ?sound=0 coupe le son de la page
+// (utile quand Hypeterminal joue lui-même les alertes).
+const ZOOM = parseFloat(params.get('zoom'))
+if (ZOOM >= 0.5 && ZOOM <= 3 && ZOOM !== 1) document.documentElement.style.zoom = ZOOM
+const VIEW = (params.get('view') || '').toLowerCase()
+if (['prix', 'titres'].includes(VIEW)) document.body.dataset.view = VIEW
+document.getElementById('viewLabel').textContent = VIEW === 'prix' ? 'PRIX' : VIEW === 'titres' ? 'TITRES' : 'TRUMP · WLFI · USD1'
+
+function storageGet(k) { try { return localStorage.getItem(k) } catch (e) { return null } }
+function storageSet(k, v) { try { localStorage.setItem(k, v) } catch (e) { /* stockage indisponible */ } }
+
+const KEY = 'ced.news.v1'
+const S = { sound: params.get('sound') !== '0', urgentOnly: false }
+try {
+  const saved = JSON.parse(storageGet(KEY))
+  if (saved) {
+    if (params.get('sound') === null && typeof saved.sound === 'boolean') S.sound = saved.sound
+    if (typeof saved.urgentOnly === 'boolean') S.urgentOnly = saved.urgentOnly
+  }
+} catch (e) { /* réglages illisibles : valeurs par défaut */ }
+const save = () => storageSet(KEY, JSON.stringify(S))
+
+const NEWS_URL = 'data/news.json'
+const SPOT_HOSTS = ['https://api.binance.com', 'https://data-api.binance.vision']
+const PAIRS = [['TRUMP', 'TRUMPUSDT'], ['WLFI', 'WLFIUSDT'], ['USD1', 'USD1USDT']]
+const PEG_WATCH = 0.2   // écart au dollar, en %, qui met le bandeau USD1 en orange
+const PEG_ALERT = 0.5   // écart qui le met en rouge et déclenche l'alarme
+const STALE_MS = 90 * 60 * 1000
+const FRESH_MS = 30 * 60 * 1000
+const MAX_SHOWN = 150
+
+// ── Prévenir Hypeterminal quand la page est dans une fenêtre ────────────────
+function notifyParent(msg) {
+  try { if (window.parent !== window) window.parent.postMessage(Object.assign({ source: 'ced-news' }, msg), '*') } catch (e) { /* pas de parent */ }
+}
+
+// ── Sons (générés par le navigateur, aucun fichier) ─────────────────────────
+const SOUNDS = {
+  alarm: [[700, 0, 0.18, 'square', 0.5], [900, 0.2, 0.18, 'square', 0.5], [700, 0.4, 0.18, 'square', 0.5], [900, 0.6, 0.18, 'square', 0.5]],
+  double: [[1000, 0, 0.14, 'sine', 1], [1000, 0.2, 0.14, 'sine', 1]]
+}
+let ctx = null
+function ensureCtx() {
+  if (!ctx) {
+    const AC = window.AudioContext || window.webkitAudioContext
+    if (!AC) return null
+    try { ctx = new AC() } catch (e) { return null }
+  }
+  return ctx
+}
+function unlock() {
+  const c = ensureCtx()
+  if (c && c.state === 'suspended') c.resume().then(refreshButtons, () => {})
+  refreshButtons()
+}
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) document.addEventListener(ev, unlock, true)
+function play(name) {
+  if (!S.sound) return
+  const c = ensureCtx()
+  if (!c || c.state !== 'running') return
+  const master = c.createGain()
+  master.gain.value = 0.35
+  master.connect(c.destination)
+  const t = c.currentTime + 0.02
+  for (const [f, off, dur, type, g] of SOUNDS[name] || SOUNDS.double) {
+    const o = c.createOscillator(), a = c.createGain()
+    o.type = type
+    o.frequency.setValueAtTime(f, t + off)
+    a.gain.setValueAtTime(0.0001, t + off)
+    a.gain.exponentialRampToValueAtTime(Math.max(g, 0.0002), t + off + 0.012)
+    a.gain.exponentialRampToValueAtTime(0.0001, t + off + dur)
+    o.connect(a); a.connect(master)
+    o.start(t + off); o.stop(t + off + dur + 0.05)
+  }
+}
+
+// ── Prix Binance et peg de USD1 ─────────────────────────────────────────────
+const priceBox = document.getElementById('prices')
+const chips = {}
+for (const [name] of PAIRS) {
+  const el = document.createElement('div')
+  el.className = 'chip'
+  const b = document.createElement('b'); b.textContent = name
+  const p = document.createElement('span'); p.className = 'num'; p.textContent = '…'
+  const c = document.createElement('span'); c.className = 'num'
+  el.append(b, p, c)
+  if (name === 'USD1') { const g = document.createElement('span'); g.className = 'peg'; el.append(g); chips[name] = { el, p, c, g } }
+  else chips[name] = { el, p, c }
+  priceBox.append(el)
+}
+function fmtPrice(name, v) {
+  if (name === 'USD1') return v.toFixed(4)
+  return v >= 100 ? v.toFixed(2) : v >= 1 ? v.toFixed(4) : v.toFixed(5)
+}
+async function getTicker(symbol) {
+  let err
+  for (const host of SPOT_HOSTS) {
+    try {
+      const r = await fetch(`${host}/api/v3/ticker/24hr?symbol=${symbol}`, { cache: 'no-store' })
+      if (!r.ok) throw new Error('HTTP ' + r.status)
+      return await r.json()
+    } catch (e) { err = e }
+  }
+  throw err
+}
+let pegState = 'ok'
+async function pollPrices() {
+  const res = await Promise.allSettled(PAIRS.map(([, sym]) => getTicker(sym)))
+  res.forEach((r, i) => {
+    const name = PAIRS[i][0], chip = chips[name]
+    if (r.status !== 'fulfilled') { chip.p.textContent = '—'; chip.c.textContent = ''; return }
+    const price = parseFloat(r.value.lastPrice), chg = parseFloat(r.value.priceChangePercent)
+    if (!Number.isFinite(price)) return
+    chip.p.textContent = fmtPrice(name, price)
+    chip.c.textContent = Number.isFinite(chg) ? `${chg >= 0 ? '+' : ''}${chg.toFixed(2)} %` : ''
+    chip.c.className = 'num ' + (chg >= 0 ? 'up' : 'down')
+    if (name === 'USD1') {
+      const dev = (price - 1) * 100
+      const state = Math.abs(dev) >= PEG_ALERT ? 'alert' : Math.abs(dev) >= PEG_WATCH ? 'watch' : 'ok'
+      chip.g.textContent = `peg ${dev >= 0 ? '+' : '−'}${Math.abs(dev).toFixed(2)} %`
+      chip.el.className = 'chip' + (state === 'ok' ? '' : ' ' + state)
+      if (state === 'alert' && pegState !== 'alert') {
+        play('alarm')
+        notifyParent({ event: 'peg', price, deviationPct: dev, at: Date.now() })
+      }
+      pegState = state
+    }
+  })
+}
+
+// ── Titres ──────────────────────────────────────────────────────────────────
+const listEl = document.getElementById('list')
+const statusEl = document.getElementById('status')
+let data = { generatedAt: 0, items: [] }
+let loadedOnce = false, loadError = ''
+const seen = new Set()
+
+function ago(ms) {
+  const m = Math.max(0, Math.round(ms / 60000))
+  if (m < 60) return m + ' min'
+  const h = Math.round(m / 60)
+  return h < 24 ? h + ' h' : Math.round(h / 24) + ' j'
+}
+function httpUrl(u) { try { const x = new URL(u); return x.protocol === 'http:' || x.protocol === 'https:' ? u : '' } catch (e) { return '' } }
+
+function render() {
+  const now = Date.now()
+  statusEl.className = 'status'
+  if (loadError && !loadedOnce) { statusEl.className = 'status err'; statusEl.textContent = 'Impossible de lire les titres : ' + loadError }
+  else if (!data.generatedAt) statusEl.textContent = 'Pas encore de données : la première collecte arrive dans quelques minutes.'
+  else {
+    const age = now - data.generatedAt
+    const hh = new Date(data.generatedAt).toTimeString().slice(0, 5)
+    statusEl.textContent = `${data.items.length} titres · collecte de ${hh} (il y a ${ago(age)}) · titres avec 10 à 15 min de retard`
+    if (age > STALE_MS) { statusEl.className = 'status stale'; statusEl.textContent += ' · la collecte semble arrêtée' }
+    if (loadError) { statusEl.className = 'status err'; statusEl.textContent += ' · relecture en échec : ' + loadError }
+  }
+
+  const rows = data.items.filter(it => !S.urgentOnly || it.urgent).slice(0, MAX_SHOWN)
+  listEl.replaceChildren()
+  if (!rows.length) {
+    const li = document.createElement('li'); li.className = 'empty'
+    li.textContent = S.urgentOnly ? 'Aucun titre urgent.' : 'Aucun titre pour le moment.'
+    listEl.append(li)
+    return
+  }
+  for (const it of rows) {
+    const li = document.createElement('li')
+    li.className = 'item' + (it.urgent ? ' urgent' : '') + (now - it.publishedAt < FRESH_MS ? ' fresh' : '')
+    const time = document.createElement('div'); time.className = 'time num'
+    time.textContent = ago(now - it.publishedAt)
+    time.title = new Date(it.publishedAt).toLocaleString('fr-FR')
+    const body = document.createElement('div')
+    const href = httpUrl(it.url)
+    const a = document.createElement(href ? 'a' : 'span'); a.className = 'title'; a.textContent = it.title
+    if (href) { a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer' }
+    const meta = document.createElement('div'); meta.className = 'meta'
+    if (it.urgent) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = 'URGENT'; meta.append(t) }
+    const src = document.createElement('span'); src.textContent = it.source || ''
+    meta.append(src)
+    body.append(a, meta)
+    li.append(time, body)
+    listEl.append(li)
+  }
+}
+
+async function loadNews() {
+  try {
+    const r = await fetch(`${NEWS_URL}?t=${Math.floor(Date.now() / 60000)}`, { cache: 'no-store' })
+    if (!r.ok) throw new Error('HTTP ' + r.status)
+    const j = await r.json()
+    if (!j || !Array.isArray(j.items)) throw new Error('fichier illisible')
+    data = { generatedAt: Number(j.generatedAt) || 0, items: j.items.filter(it => it && it.id && it.title) }
+    loadError = ''
+    // alerte sur les titres urgents arrivés depuis la dernière lecture (jamais au premier chargement)
+    const fresh = data.items.filter(it => it.urgent && !seen.has(it.id) && Date.now() - (it.firstSeen || it.publishedAt) < 6 * 3600e3)
+    for (const it of data.items) seen.add(it.id)
+    if (loadedOnce && fresh.length) {
+      play('alarm')
+      for (const it of fresh.slice(0, 3)) notifyParent({ event: 'urgent', title: it.title, url: httpUrl(it.url), source: it.source || '', at: Date.now() })
+    }
+    loadedOnce = true
+  } catch (e) { loadError = String(e && e.message ? e.message : e) }
+  render()
+}
+
+// ── Boutons ─────────────────────────────────────────────────────────────────
+const btnSound = document.getElementById('btnSound')
+const btnUrgent = document.getElementById('btnUrgent')
+function refreshButtons() {
+  const running = !!ctx && ctx.state === 'running'
+  btnSound.textContent = !S.sound ? 'Son : coupé' : running ? 'Son : activé' : 'Son : cliquer pour activer'
+  btnSound.className = !S.sound ? '' : running ? 'on' : 'warn'
+  btnUrgent.className = S.urgentOnly ? 'on' : ''
+}
+btnSound.addEventListener('click', () => {
+  if (S.sound && ctx && ctx.state === 'running') S.sound = false
+  else { S.sound = true; play('double') }
+  save(); refreshButtons()
+})
+btnUrgent.addEventListener('click', () => { S.urgentOnly = !S.urgentOnly; save(); refreshButtons(); render() })
+document.getElementById('btnRefresh').addEventListener('click', () => { pollPrices(); loadNews() })
+
+// ── Minuterie : un worker, pour ne pas être ralenti quand la fenêtre est en arrière-plan ──
+let n = 0
+function tick() {
+  n++
+  pollPrices()
+  if (n % 12 === 0) loadNews()   // toutes les 60 s
+  else if (n % 6 === 0) render() // les « il y a x min » avancent
+}
+try {
+  const url = URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},5000)'], { type: 'text/javascript' }))
+  const w = new Worker(url)
+  let fallback = null
+  w.onmessage = tick
+  w.onerror = () => { if (!fallback) fallback = setInterval(tick, 5000) }
+} catch (e) { setInterval(tick, 5000) }
+
+refreshButtons()
+pollPrices()
+loadNews()
+</script>
+</body>
+</html>
