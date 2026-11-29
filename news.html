@@ -133,7 +133,8 @@ function ensureCtx() {
   }
   return ctx
 }
-function unlock() {
+function unlock(e) {
+  if (e && e.target && e.target.closest && e.target.closest('#btnSound')) return // le bouton Son gère lui-même son clic
   const c = ensureCtx()
   if (c && c.state === 'suspended') c.resume().then(refreshButtons, () => {})
   refreshButtons()
@@ -299,9 +300,13 @@ function refreshButtons() {
   btnUrgent.className = S.urgentOnly ? 'on' : ''
 }
 btnSound.addEventListener('click', () => {
-  if (S.sound && ctx && ctx.state === 'running') S.sound = false
-  else { S.sound = true; play('double') }
-  save(); refreshButtons()
+  const running = !!ctx && ctx.state === 'running'
+  if (S.sound && running) { S.sound = false; save(); refreshButtons(); return }
+  S.sound = true; save()
+  const c = ensureCtx()
+  if (!c) { refreshButtons(); return }
+  c.resume().then(() => { refreshButtons(); play('double') }, refreshButtons)
+  refreshButtons()
 })
 btnUrgent.addEventListener('click', () => { S.urgentOnly = !S.urgentOnly; save(); refreshButtons(); render() })
 document.getElementById('btnRefresh').addEventListener('click', () => { pollPrices(); loadNews() })

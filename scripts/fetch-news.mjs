@@ -158,7 +158,21 @@ const CRYPTO = /\b(crypto\w*|bitcoin|btc|ether(eum)?|stablecoins?|meme ?coins?|t
 export function matchesTrump(title) {
 	const t = String(title);
 	if (STRONG.test(t)) return true;
-	return /\btrump\b/i.test(t) && CRYPTO.test(t);
+	return /\btrumps?\b/i.test(t) && CRYPTO.test(t);
+}
+
+// Mots du sujet (pour les recherches Google News, qui ramènent parfois des articles sans rapport).
+const TOPIC = /\b(crypto\w*|bitcoin|btc|ether(?:eum)?|stablecoins?|meme ?coins?|coins?|tokens?|blockchain|digital assets?|defi|binance|coinbase|justin sun|tron|trx|memecoin|world liberty|wlfi|usd1)\b/i;
+// « WLFI » est aussi une chaîne de télé de l'Indiana : nécrologies, faits divers, Sécurité sociale, titres bidon.
+const NOISE = /\bobituar\w*|\bsocial security\b|\b(?:west )?lafayette\b|frankfort, in\b|\bpurdue\b|META_TITLE|'s insights\b/i;
+const CRYPTO_WORD = /\b(token|coin|crypto\w*|stablecoin|usd1|world liberty|bitcoin|memecoin)\b/i;
+
+// Un titre est utile s'il parle du sujet, et n'est pas du bruit sans mot de crypto.
+export function isRelevant(title) {
+	const t = String(title);
+	if (NOISE.test(t) && !CRYPTO_WORD.test(t)) return false;
+	if (matchesTrump(t) || /\bbitcoin reserve\b/i.test(t)) return true;
+	return TOPIC.test(t) && /\b(trumps?|wlfi|world liberty|usd1|justin sun)\b/i.test(t);
 }
 
 const URGENT =
@@ -277,10 +291,12 @@ async function main() {
 	const status = [];
 	for (const feed of FEEDS) {
 		try {
-			const parsed = parseFeed(await fetchText(feed.url));
+			const body = await fetchText(feed.url);
+			const parsed = parseFeed(body);
+			if (!parsed.length) console.log(`VIDE ${feed.id} : début de la réponse (${body.length} caractères) : ${body.slice(0, 200).replace(/\s+/g, " ")}`);
 			let kept = 0;
 			for (const raw of parsed) {
-				if (!feed.trusted && !matchesTrump(raw.title)) continue;
+				if (!isRelevant(raw.title) || (!feed.trusted && !matchesTrump(raw.title))) continue;
 				const publishedAt = raw.publishedAt > 0 ? Math.min(raw.publishedAt, now) : now;
 				const item = { ...raw, publishedAt, source: raw.source || feed.label, feed: feed.id, urgent: isUrgent(raw.title) };
 				item.id = idFor(item);
@@ -300,7 +316,8 @@ async function main() {
 		return;
 	}
 
-	const items = mergeItems(old.items, fresh, now);
+	// les titres hors sujet déjà enregistrés par une version précédente du filtre sont retirés
+	const items = mergeItems(old.items.filter((it) => isRelevant(it.title)), fresh, now);
 	const unchanged = JSON.stringify(items) === JSON.stringify(old.items);
 	if (unchanged && now - old.generatedAt < REFRESH_EVERY_MS) {
 		console.log("Rien de nouveau : fichier inchangé.");

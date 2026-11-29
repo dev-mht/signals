@@ -1,7 +1,7 @@
 // Vérifications de scripts/fetch-news.mjs. À lancer chez toi : node --test scripts/fetch-news.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canonicalUrl, clean, decodeEntities, idFor, isUrgent, matchesTrump, mergeItems, parseFeed, safeUrl, titleKey } from "./fetch-news.mjs";
+import { canonicalUrl, clean, decodeEntities, idFor, isRelevant, isUrgent, matchesTrump, mergeItems, parseFeed, safeUrl, titleKey } from "./fetch-news.mjs";
 
 const RSS = `<?xml version="1.0"?>
 <rss version="2.0"><channel><title>Test</title>
@@ -128,4 +128,20 @@ test("mergeItems fusionne un même titre et préfère le lien direct", () => {
 	assert.equal(out.length, 1);
 	assert.equal(out[0].id, "d");
 	assert.equal(out[0].firstSeen, 100);
+});
+
+test("isRelevant écarte le bruit de la chaîne WLFI et les titres sans rapport", () => {
+	assert.equal(isRelevant("Florence M. Dorsey Obituary (1921 - 2026) - Frankfort, IN - WLFI"), false);
+	assert.equal(isRelevant("How much does waiting to claim Social Security increase your monthly benefit?"), false);
+	assert.equal(isRelevant("META_TITLE_QUOTE"), false);
+	assert.equal(isRelevant("YANG BNB(@Trader_Master_Vip)'s insights"), false);
+	assert.equal(isRelevant("5.0-magnitude earthquake shakes Southern California"), false);
+	assert.equal(isRelevant("US oligarchs enriched by 'transactional' Trump face fierce scrutiny"), false);
+	assert.equal(isRelevant("WLFI Tumbles 57% in a Day to Record Low"), true);
+	assert.equal(isRelevant("World Liberty Financial faces scrutiny after USD1 slips to 94 cents"), true);
+	assert.equal(isRelevant("Justin Sun Demands Regulators Probe Trump-Backed WLFI Project"), true);
+	assert.equal(isRelevant("Trump's DJT Stock, TRUMP Memecoin and WLFI Token All Sink to Lows"), true);
+	assert.equal(isRelevant("Trump pardons CZ"), true);
+	assert.equal(isRelevant("Trumps’ Crypto Token Sinks 50% as Billionaire Ups Attack"), true);
+	assert.equal(isRelevant("The Bitcoin Reserve Bill Heads to the House Floor"), true);
 });
