@@ -58,6 +58,7 @@
   .title:hover { color: var(--link); text-decoration: underline; }
   .meta { display: flex; gap: 6px; align-items: center; margin-top: 2px; font-size: 11px; color: var(--muted); }
   .tag { color: #fff; background: var(--bear); border-radius: 3px; padding: 0 5px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; }
+  .tag.trump { background: var(--warn); color: #1a1a1a; }
   .empty { color: var(--muted); padding: 14px 4px; }
 
   /* ?view=prix : seulement le bandeau de prix ; ?view=titres : seulement les titres */
@@ -70,6 +71,7 @@
   <div class="brand"><b>CED</b> NEWS · <span id="viewLabel"></span></div>
   <div class="actions">
     <button id="btnSound" type="button"></button>
+    <button id="btnScope" type="button" title="Tout le crypto ou seulement Trump / WLFI / USD1"></button>
     <button id="btnUrgent" type="button">Urgent seul.</button>
     <button id="btnRefresh" type="button" title="Relire maintenant">↻</button>
   </div>
@@ -89,18 +91,22 @@ const ZOOM = parseFloat(params.get('zoom'))
 if (ZOOM >= 0.5 && ZOOM <= 3 && ZOOM !== 1) document.documentElement.style.zoom = ZOOM
 const VIEW = (params.get('view') || '').toLowerCase()
 if (['prix', 'titres'].includes(VIEW)) document.body.dataset.view = VIEW
-document.getElementById('viewLabel').textContent = VIEW === 'prix' ? 'PRIX' : VIEW === 'titres' ? 'TITRES' : 'TRUMP · WLFI · USD1'
+function refreshLabel() {
+  document.getElementById('viewLabel').textContent = VIEW === 'prix' ? 'PRIX' : VIEW === 'titres' ? 'TITRES' : S.trumpOnly ? 'TRUMP · WLFI · USD1' : 'CRYPTO · TRUMP · WLFI · USD1'
+}
 
 function storageGet(k) { try { return localStorage.getItem(k) } catch (e) { return null } }
 function storageSet(k, v) { try { localStorage.setItem(k, v) } catch (e) { /* stockage indisponible */ } }
 
 const KEY = 'ced.news.v1'
-const S = { sound: params.get('sound') !== '0', urgentOnly: false }
+// ?scope=trump n'affiche que Trump / WLFI / USD1 ; ?scope=tout affiche toute la crypto (réglage mémorisé sinon)
+const S = { sound: params.get('sound') !== '0', urgentOnly: false, trumpOnly: params.get('scope') === 'trump' }
 try {
   const saved = JSON.parse(storageGet(KEY))
   if (saved) {
     if (params.get('sound') === null && typeof saved.sound === 'boolean') S.sound = saved.sound
     if (typeof saved.urgentOnly === 'boolean') S.urgentOnly = saved.urgentOnly
+    if (params.get('scope') === null && typeof saved.trumpOnly === 'boolean') S.trumpOnly = saved.trumpOnly
   }
 } catch (e) { /* réglages illisibles : valeurs par défaut */ }
 const save = () => storageSet(KEY, JSON.stringify(S))
@@ -237,16 +243,17 @@ function render() {
   else {
     const age = now - data.generatedAt
     const hh = new Date(data.generatedAt).toTimeString().slice(0, 5)
-    statusEl.textContent = `${data.items.length} titres · collecte de ${hh} (il y a ${ago(age)}) · titres avec 10 à 15 min de retard`
+    const shown = data.items.filter(it => !S.trumpOnly || it.trump !== false).length
+    statusEl.textContent = `${shown} titres · collecte de ${hh} (il y a ${ago(age)}) · titres avec 10 à 15 min de retard`
     if (age > STALE_MS) { statusEl.className = 'status stale'; statusEl.textContent += ' · la collecte semble arrêtée' }
     if (loadError) { statusEl.className = 'status err'; statusEl.textContent += ' · relecture en échec : ' + loadError }
   }
 
-  const rows = data.items.filter(it => !S.urgentOnly || it.urgent).slice(0, MAX_SHOWN)
+  const rows = data.items.filter(it => (!S.trumpOnly || it.trump !== false) && (!S.urgentOnly || it.urgent)).slice(0, MAX_SHOWN)
   listEl.replaceChildren()
   if (!rows.length) {
     const li = document.createElement('li'); li.className = 'empty'
-    li.textContent = S.urgentOnly ? 'Aucun titre urgent.' : 'Aucun titre pour le moment.'
+    li.textContent = S.urgentOnly ? 'Aucun titre urgent.' : S.trumpOnly ? 'Aucun titre Trump pour le moment (bouton « Trump seul. » pour tout voir).' : 'Aucun titre pour le moment.'
     listEl.append(li)
     return
   }
@@ -262,6 +269,7 @@ function render() {
     if (href) { a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer' }
     const meta = document.createElement('div'); meta.className = 'meta'
     if (it.urgent) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = 'URGENT'; meta.append(t) }
+    if (!S.trumpOnly && it.trump !== false) { const t = document.createElement('span'); t.className = 'tag trump'; t.textContent = 'TRUMP'; meta.append(t) }
     const src = document.createElement('span'); src.textContent = it.source || ''
     meta.append(src)
     body.append(a, meta)
@@ -293,11 +301,15 @@ async function loadNews() {
 // ── Boutons ─────────────────────────────────────────────────────────────────
 const btnSound = document.getElementById('btnSound')
 const btnUrgent = document.getElementById('btnUrgent')
+const btnScope = document.getElementById('btnScope')
 function refreshButtons() {
   const running = !!ctx && ctx.state === 'running'
   btnSound.textContent = !S.sound ? 'Son : coupé' : running ? 'Son : activé' : 'Son : cliquer pour activer'
   btnSound.className = !S.sound ? '' : running ? 'on' : 'warn'
   btnUrgent.className = S.urgentOnly ? 'on' : ''
+  btnScope.textContent = S.trumpOnly ? 'Trump seul.' : 'Toute la crypto'
+  btnScope.className = S.trumpOnly ? 'on' : ''
+  refreshLabel()
 }
 btnSound.addEventListener('click', () => {
   const running = !!ctx && ctx.state === 'running'
@@ -308,6 +320,7 @@ btnSound.addEventListener('click', () => {
   c.resume().then(() => { refreshButtons(); play('double') }, refreshButtons)
   refreshButtons()
 })
+btnScope.addEventListener('click', () => { S.trumpOnly = !S.trumpOnly; save(); refreshButtons(); render() })
 btnUrgent.addEventListener('click', () => { S.urgentOnly = !S.urgentOnly; save(); refreshButtons(); render() })
 document.getElementById('btnRefresh').addEventListener('click', () => { pollPrices(); loadNews() })
 
