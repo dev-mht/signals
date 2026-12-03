@@ -1,7 +1,7 @@
 // Vérifications de scripts/fetch-news.mjs. À lancer chez toi : node --test scripts/fetch-news.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canonicalUrl, clean, decodeEntities, idFor, isRelevant, isUrgent, matchesTrump, mergeItems, parseFeed, safeUrl, titleKey } from "./fetch-news.mjs";
+import { canonicalUrl, clean, decodeEntities, idFor, isNoise, isRelevant, isUrgent, matchesTrump, mergeItems, parseFeed, safeUrl, titleKey } from "./fetch-news.mjs";
 
 const RSS = `<?xml version="1.0"?>
 <rss version="2.0"><channel><title>Test</title>
@@ -144,4 +144,20 @@ test("isRelevant écarte le bruit de la chaîne WLFI et les titres sans rapport"
 	assert.equal(isRelevant("Trump pardons CZ"), true);
 	assert.equal(isRelevant("Trumps’ Crypto Token Sinks 50% as Billionaire Ups Attack"), true);
 	assert.equal(isRelevant("The Bitcoin Reserve Bill Heads to the House Floor"), true);
+});
+
+test("isNoise écarte les titres bidon mais pas la crypto générale", () => {
+	assert.equal(isNoise("Florence M. Dorsey Obituary - Frankfort, IN - WLFI"), true);
+	assert.equal(isNoise("META_TITLE_QUOTE"), true);
+	assert.equal(isNoise("Ethereum upgrade goes live"), false);
+	assert.equal(isNoise("Bitcoin ETF inflows hit a record"), false);
+});
+
+test("mergeItems : les titres crypto non-Trump ont leur propre plafond", () => {
+	const now = 5_000_000;
+	const trumpItems = Array.from({ length: 5 }, (_, i) => mk(i, { trump: true, title: `Trump ${i}`, publishedAt: now - 1000 - i }));
+	const otherItems = Array.from({ length: 400 }, (_, i) => mk(100 + i, { trump: false, title: `Autre ${i}`, publishedAt: now - i }));
+	const out = mergeItems([], [...trumpItems, ...otherItems], now);
+	assert.equal(out.filter((i) => i.trump === true).length, 5);
+	assert.equal(out.filter((i) => i.trump === false).length, 300);
 });

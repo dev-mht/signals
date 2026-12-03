@@ -11,7 +11,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const MAX_ITEMS = 400;
+const MAX_ITEMS = 400; // titres Trump / WLFI / USD1 gardés
+const MAX_OTHER = 300; // autres titres crypto gardés (comptés à part pour ne jamais évincer les titres Trump)
 const MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_BODY_CHARS = 3_000_000;
@@ -24,8 +25,9 @@ function googleNews(query) {
 	return `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`;
 }
 
-// `trusted` : la recherche est déjà précise, tous ses titres sont gardés. Sinon un titre n'est gardé que s'il parle
-// de Trump et de crypto (voir matchesTrump).
+// `trusted` : recherche Google News déjà ciblée sur Trump / WLFI / USD1 : on garde ses titres s'ils passent isRelevant.
+// Sinon (sites crypto généralistes) : on garde TOUS les titres crypto, et ceux qui parlent de Trump sont marqués
+// `trump: true` (voir matchesTrump). La page news.html choisit ensuite ce qu'elle affiche.
 export const FEEDS = [
 	{ id: "gn-wlfi", label: "Google News", url: googleNews('"World Liberty Financial" OR WLFI OR USD1 when:7d'), trusted: true },
 	{
@@ -167,6 +169,12 @@ const TOPIC = /\b(crypto\w*|bitcoin|btc|ether(?:eum)?|stablecoins?|meme ?coins?|
 const NOISE = /\bobituar\w*|\bsocial security\b|\b(?:west )?lafayette\b|frankfort, in\b|\bpurdue\b|META_TITLE|'s insights\b/i;
 const CRYPTO_WORD = /\b(token|coin|crypto\w*|stablecoin|usd1|world liberty|bitcoin|memecoin)\b/i;
 
+// Bruit d'un site généraliste (titres bidon, homonymes) : écarté même en mode « toute la crypto ».
+export function isNoise(title) {
+	const t = String(title);
+	return NOISE.test(t) && !CRYPTO_WORD.test(t);
+}
+
 // Un titre est utile s'il parle du sujet, et n'est pas du bruit sans mot de crypto.
 export function isRelevant(title) {
 	const t = String(title);
@@ -244,7 +252,10 @@ export function mergeItems(old, fresh, now) {
 		kept.push({ ...best, firstSeen: Math.min(...g.map((it) => it.firstSeen)) });
 	}
 	kept.sort((a, b) => b.publishedAt - a.publishedAt || a.id.localeCompare(b.id));
-	return kept.slice(0, MAX_ITEMS);
+	// deux plafonds séparés : les titres Trump (ou sans marque, anciens fichiers) et les autres titres crypto
+	const trump = kept.filter((it) => it.trump !== false).slice(0, MAX_ITEMS);
+	const other = kept.filter((it) => it.trump === false).slice(0, MAX_OTHER);
+	return [...trump, ...other].sort((a, b) => b.publishedAt - a.publishedAt || a.id.localeCompare(b.id));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -296,9 +307,11 @@ async function main() {
 			if (!parsed.length) console.log(`VIDE ${feed.id} : début de la réponse (${body.length} caractères) : ${body.slice(0, 200).replace(/\s+/g, " ")}`);
 			let kept = 0;
 			for (const raw of parsed) {
-				if (!isRelevant(raw.title) || (!feed.trusted && !matchesTrump(raw.title))) continue;
+				const trump = isRelevant(raw.title) && (feed.trusted || matchesTrump(raw.title));
+				if (!trump && (feed.trusted || isNoise(raw.title))) continue;
 				const publishedAt = raw.publishedAt > 0 ? Math.min(raw.publishedAt, now) : now;
-				const item = { ...raw, publishedAt, source: raw.source || feed.label, feed: feed.id, urgent: isUrgent(raw.title) };
+				// l'alarme « urgent » ne concerne que Trump / WLFI / USD1 ; le résumé n'est gardé que pour eux (fichier plus léger)
+				const item = { ...raw, summary: trump ? raw.summary : "", publishedAt, source: raw.source || feed.label, feed: feed.id, trump, urgent: trump && isUrgent(raw.title) };
 				item.id = idFor(item);
 				fresh.push(item);
 				kept++;
@@ -317,7 +330,8 @@ async function main() {
 	}
 
 	// les titres hors sujet déjà enregistrés par une version précédente du filtre sont retirés
-	const items = mergeItems(old.items.filter((it) => isRelevant(it.title)), fresh, now);
+	// les titres Trump déjà enregistrés par une version précédente du filtre sont revérifiés ; les autres sont gardés
+	const items = mergeItems(old.items.filter((it) => it.trump === false || isRelevant(it.title)), fresh, now);
 	const unchanged = JSON.stringify(items) === JSON.stringify(old.items);
 	if (unchanged && now - old.generatedAt < REFRESH_EVERY_MS) {
 		console.log("Rien de nouveau : fichier inchangé.");
